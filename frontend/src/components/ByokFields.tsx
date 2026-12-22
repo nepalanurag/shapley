@@ -60,7 +60,7 @@ export default function ByokFields({ byok }: { byok: ByokState }) {
                 rel="noreferrer"
                 className="text-blue-400 hover:text-blue-300 underline"
               >
-                Get a {selected.label} key &rarr;
+                Get your {selected.label} key &rarr;
               </a>
             </p>
             {byok.apiKey && (

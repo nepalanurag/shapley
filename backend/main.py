@@ -266,6 +266,14 @@ def _run_analysis(job_id, repo_url, total_amount, max_commits, session_id=None,
                    and not result.get("scoring_info", {}).get("user_key")),
                user_key_rate_limited=bool(
                    result.get("scoring_info", {}).get("rate_limited")
+                   and result.get("scoring_info", {}).get("user_key")),
+               # Invalid-key surfacing (BYOK): mirrors the rate-limit
+               # flags, so the UI can say "invalid key" plainly.
+               server_key_auth_error=bool(
+                   result.get("scoring_info", {}).get("auth_error")
+                   and not result.get("scoring_info", {}).get("user_key")),
+               user_key_auth_error=bool(
+                   result.get("scoring_info", {}).get("auth_error")
                    and result.get("scoring_info", {}).get("user_key")))
     except Exception as e:
         # Includes ShapleyEfficiencyError from backend/shapley.py: the job

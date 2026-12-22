@@ -1282,6 +1282,32 @@ function ResultsContent() {
           </div>
         )}
 
+        {/* The user's own key was rejected (invalid key). */}
+        {data.user_key_auth_error && (
+          <div className="bg-amber-950/40 border border-amber-900 rounded-[2px] p-4 mb-8 text-sm text-amber-200">
+            ⚠ <strong>Your {providerLabel(data.scoring_info?.provider)} key was rejected.</strong>{" "}
+            The provider did not accept your key, so these scores are heuristic estimates,
+            not AI scores. Check the key and try again with a valid one.
+          </div>
+        )}
+
+        {/* The built-in key was rejected (invalid key). */}
+        {data.server_key_auth_error && (
+          <div className="bg-amber-950/40 border border-amber-900 rounded-[2px] p-4 mb-8 text-sm text-amber-200">
+            ⚠ <strong>Our built-in key was rejected.</strong> Shapley&apos;s
+            own {providerLabel(data.scoring_info?.provider)} key was not accepted,
+            so these scores are heuristic estimates, not AI scores.
+            Add your own Gemini, OpenAI, or Claude key to get AI scores with
+            your own quota.{" "}
+            <button
+              onClick={() => setShowRepoModal(true)}
+              className="underline font-semibold hover:text-amber-100"
+            >
+              Analyze with my own key &rarr;
+            </button>
+          </div>
+        )}
+
         {/* Provenance: persisted record from the backend Shapley engine.
             Displayed values are read from this record / the API response,
             never recomputed in the browser. */}

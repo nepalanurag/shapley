@@ -70,6 +70,21 @@ class ProviderRateLimited(Exception):
         self.user_key = user_key
         super().__init__(message or f"{provider} rate limited (HTTP 429)")
 
+
+class ProviderAuthError(Exception):
+    """The provider rejected the key with 401/403.
+
+    Mirrors ProviderRateLimited: user_key distinguishes "the user's
+    own key is invalid" from "the built-in server key is invalid",
+    which the UI reports differently. The key itself is never
+    attached to this exception.
+    """
+
+    def __init__(self, provider: str, user_key: bool, message: str = ""):
+        self.provider = provider
+        self.user_key = user_key
+        super().__init__(message or f"{provider} rejected the key (HTTP 401/403)")
+
 # In-memory cache: coalition hash -> score result
 _cache = {}
 _last_call = 0
@@ -216,7 +231,8 @@ def _post_json_with_retries(req, provider, user_key, retries=2):
 
     A 429 that survives the retries raises ProviderRateLimited so the
     caller can report whose key hit its limit instead of silently
-    falling back. Other failures raise as before.
+    falling back. A 401/403 raises ProviderAuthError so the caller
+    can report an invalid key instead. Other failures raise as before.
     """
     last_err = None
     for attempt in range(retries):
@@ -235,6 +251,8 @@ def _post_json_with_retries(req, provider, user_key, retries=2):
                 print(f"  [{provider} exhausted or failed: {e}]", file=sys.stderr)
                 if "429" in err:
                     raise ProviderRateLimited(provider, user_key, str(e))
+                if "401" in err or "403" in err:
+                    raise ProviderAuthError(provider, user_key, str(e))
                 raise
     raise RuntimeError(f"{provider} request failed. Last error: {last_err}")
 
@@ -373,6 +391,11 @@ def _call_gemini(prompt: str, api_key: str = None):
                           file=sys.stderr)
                     if "429" in err:
                         raise ProviderRateLimited("gemini", user_key, err)
+                    if "401" in err or "403" in err:
+                        # A rejected key fails on every fallback model
+                        # too; surface it as an auth error, not a
+                        # generic "all models exhausted" failure.
+                        raise ProviderAuthError("gemini", user_key, err)
                     break
         else:
             continue
@@ -443,13 +466,14 @@ def score_coalitions(coalitions, contributor_diffs, contributor_names=None,
     provider is one of PROVIDERS; api_key is a per-job user key (used
     for this call only, never stored or logged). info, when given, is
     filled in place with {provider, model, user_key, rate_limited,
-    error} so the caller can report whose key hit its limit.
+    auth_error, error} so the caller can report whose key hit its
+    limit, or whose key was rejected.
     """
     names = contributor_names or {}
     if info is not None:
         info.update({"provider": provider, "model": _model_for(provider),
                      "user_key": bool(api_key), "rate_limited": False,
-                     "error": None})
+                     "auth_error": False, "error": None})
     results = {}
     pending = []
     for coalition in coalitions:
@@ -601,6 +625,15 @@ List EVERY coalition above. Do not stop early and do not omit any."""
         fail_reason = str(e)
         if info is not None:
             info["rate_limited"] = True
+            info["error"] = str(e)
+        print(f"  [single-prompt scoring fallback to objective metrics: {e}]", file=sys.stderr)
+    except ProviderAuthError as e:
+        # The provider rejected the key: remember whose, so the UI
+        # can say "invalid key" plainly instead of a generic
+        # "(provider unavailable)" fallback.
+        fail_reason = str(e)
+        if info is not None:
+            info["auth_error"] = True
             info["error"] = str(e)
         print(f"  [single-prompt scoring fallback to objective metrics: {e}]", file=sys.stderr)
     except Exception as e:

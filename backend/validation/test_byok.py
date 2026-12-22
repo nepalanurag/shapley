@@ -10,6 +10,9 @@ Tests:
   3. A 429 from either provider raises ProviderRateLimited (after the
      retry) instead of a generic error, and the scorer falls back to
      the heuristic with rate_limited flagged.
+  3b. A 401 from either provider raises ProviderAuthError instead of
+     a generic error, and the scorer falls back to the heuristic
+     with auth_error flagged, so the UI can say "invalid key".
   4. A malformed provider response falls back without raising.
   5. A user-supplied key is never persisted or logged: an in-process
      analysis run with a fake key leaves no trace of the key in the
@@ -74,6 +77,11 @@ class _FakeResponse:
 def _fake_429(*args, **kwargs):
     raise urllib.error.HTTPError("http://example.invalid", 429,
                                  "Too Many Requests", {}, None)
+
+
+def _fake_401(*args, **kwargs):
+    raise urllib.error.HTTPError("http://example.invalid", 401,
+                                 "Unauthorized", {}, None)
 
 
 def _no_sleep(*args, **kwargs):
@@ -167,6 +175,57 @@ def test_anthropic_429_raises_rate_limited():
     finally:
         ss.urllib.request.urlopen = orig_urlopen
         time.sleep = orig_sleep
+
+
+def test_openai_401_raises_auth_error():
+    orig_urlopen = ss.urllib.request.urlopen
+    orig_sleep = time.sleep
+    ss.urllib.request.urlopen = _fake_401
+    time.sleep = _no_sleep
+    try:
+        try:
+            ss._call_openai("score this", api_key=FAKE_KEY)
+            raise AssertionError("expected ProviderAuthError")
+        except ss.ProviderAuthError as e:
+            assert e.provider == "openai", e.provider
+            assert e.user_key is True, e.user_key
+            assert FAKE_KEY not in str(e), "key must not appear in the error"
+    finally:
+        ss.urllib.request.urlopen = orig_urlopen
+        time.sleep = orig_sleep
+
+
+def test_provider_401_falls_back_with_auth_flag():
+    orig = ss._call_provider
+    ss._call_provider = lambda *a, **k: (_ for _ in ()).throw(
+        ss.ProviderAuthError("openai", True, "HTTP Error 401: Unauthorized"))
+    ss.clear_cache()
+    try:
+        info = {}
+        results, _prompts = ss.score_coalitions(
+            [[0], [1]], DIFFS, NAMES, provider="openai", api_key=FAKE_KEY, info=info)
+    finally:
+        ss._call_provider = orig
+    assert all(v["scoring_mode"] == "heuristic_fallback" for v in results.values()), results
+    assert info["auth_error"] is True, info
+    assert info["rate_limited"] is False, info
+    assert info["user_key"] is True, info
+
+
+def test_user_key_401_sets_auth_flag():
+    def fake_401_provider(prompt, provider="openai", api_key=None):
+        assert api_key == FAKE_KEY, "user key must reach the provider call"
+        raise ss.ProviderAuthError("openai", True, "HTTP Error 401: Unauthorized")
+
+    job, logs, stderr = _run_job_with_mocked_provider("openai", FAKE_KEY, fake_401_provider)
+    assert job.get("status") == "complete", job.get("error", job.get("status"))
+    assert job["user_key_auth_error"] is True, job
+    assert job["server_key_auth_error"] is False, job
+    assert job["user_key_rate_limited"] is False, job
+    blob = json.dumps(job, default=str)
+    assert FAKE_KEY not in blob, "user key leaked into the stored job record"
+    assert all(e["scoring_mode"] == "heuristic_fallback"
+               for e in job["evaluations"] if e["coalition"]), job["evaluations"]
 
 
 def test_score_coalitions_openai_end_to_end_mocked():
@@ -369,6 +428,12 @@ if __name__ == "__main__":
     print("  [+] PASS: test_openai_429_raises_rate_limited")
     test_anthropic_429_raises_rate_limited()
     print("  [+] PASS: test_anthropic_429_raises_rate_limited")
+    test_openai_401_raises_auth_error()
+    print("  [+] PASS: test_openai_401_raises_auth_error")
+    test_provider_401_falls_back_with_auth_flag()
+    print("  [+] PASS: test_provider_401_falls_back_with_auth_flag")
+    test_user_key_401_sets_auth_flag()
+    print("  [+] PASS: test_user_key_401_sets_auth_flag")
     test_score_coalitions_openai_end_to_end_mocked()
     print("  [+] PASS: test_score_coalitions_openai_end_to_end_mocked")
     test_score_coalitions_anthropic_end_to_end_mocked()

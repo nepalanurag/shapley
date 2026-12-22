@@ -55,6 +55,7 @@ export interface ScoringInfo {
   model: string;
   user_key: boolean;
   rate_limited: boolean;
+  auth_error?: boolean;
   error?: string | null;
 }
 
@@ -75,6 +76,10 @@ export interface AnalysisResult {
   server_key_exhausted?: boolean;
   // True when the user's own key was rate limited.
   user_key_rate_limited?: boolean;
+  // True when the built-in server key was rejected (invalid key).
+  server_key_auth_error?: boolean;
+  // True when the user's own key was rejected (invalid key).
+  user_key_auth_error?: boolean;
   // Persisted provenance record produced by the backend Shapley engine.
   // All displayed attribution numbers come from the API response (this
   // record's lineage), never from an on-the-fly recomputation in the UI.
